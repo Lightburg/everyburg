@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workout Log</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 0 auto; padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 1.4rem; }
+  input, button { font-size: 1rem; padding: 10px; width: 100%; box-sizing: border-box; margin-bottom: 8px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+  .row { display: flex; gap: 8px; }
+  button { background: #2e7d32; border: 0; font-weight: 600; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #333; }
+  li button { width: auto; background: #444; padding: 4px 10px; margin: 0; }
+  small { color: #999; }
+</style>
+</head>
+<body>
+<h1>Workout Log</h1>
+<input id="name" placeholder="Workout" list="names">
+<datalist id="names"></datalist>
+<div class="row">
+  <input id="weight" type="number" inputmode="decimal" placeholder="Weight / hand">
+  <input id="reps" type="number" inputmode="numeric" placeholder="Reps">
+</div>
+<button id="add">Add</button>
+<ul id="list"></ul>
+<script>
+  const KEY = 'workouts';
+  let items = JSON.parse(localStorage.getItem(KEY) || '[]');
+  const $ = id => document.getElementById(id);
+
+  function save() { localStorage.setItem(KEY, JSON.stringify(items)); }
+
+  function render() {
+    $('list').innerHTML = items.map((w, i) =>
+      `<li><span><b>${w.name}</b><br><small>${w.weight} per hand &times; ${w.reps} reps</small></span>` +
+      `<button onclick="del(${i})">&times;</button></li>`).join('');
+    $('names').innerHTML = [...new Set(items.map(w => w.name))].map(n => `<option value="${n}">`).join('');
+  }
+
+  function del(i) { items.splice(i, 1); save(); render(); }
+
+  $('add').onclick = () => {
+    const name = $('name').value.trim();
+    const weight = $('weight').value;
+    const reps = $('reps').value;
+    if (!name || !weight || !reps) return;
+    items.unshift({ name, weight, reps });
+    save(); render();
+    $('weight').value = ''; $('reps').value = '';
+  };
+
+  render();
+</script>
+</body>
+</html>
