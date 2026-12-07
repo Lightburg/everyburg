@@ -1,2 +1,2 @@
-# workout-log
+# everyburg
 Simple workout tracker
