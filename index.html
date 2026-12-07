@@ -91,6 +91,18 @@
   }
   .empty { color: var(--muted); text-align: center; padding: 28px 16px; }
   .card:empty { display: none; }
+  #scan, #stop { width: 100%; min-height: 52px; border-radius: 12px; font-weight: 700; font-size: 17px; }
+  #scan { background: var(--tint); color: var(--on-tint); margin-bottom: 16px; }
+  #stop { background: var(--card); color: var(--tint); min-height: 48px; margin-bottom: 16px; }
+  #scan:active, #stop:active { opacity: .55; }
+  #scanner video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 16px; background: #000; }
+  .hint { color: var(--muted); font-size: 15px; margin: 10px 0; }
+  .facts li { min-height: 48px; }
+  .val { font-weight: 700; }
+  .keybox { margin-top: 16px; padding: 0 16px 12px; }
+  .keybox summary { display: flex; align-items: center; min-height: 48px; color: var(--tint); font-weight: 600; cursor: pointer; }
+  .hint a { color: var(--tint); }
+  #savekey { width: 100%; min-height: 48px; border-radius: 12px; background: var(--field); color: var(--tint); font-weight: 700; font-size: 17px; }
   @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
 </style>
 </head>
@@ -101,6 +113,10 @@
     <a class="tile" href="#workouts">
       <span class="tile-icon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg></span>
       <span class="tile-text"><div class="tile-title">Workouts</div><div class="tile-sub" id="wcount"></div></span>
+    </a>
+    <a class="tile" href="#nutrition">
+      <span class="tile-icon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"/><path d="M10 2c1 .5 2 2 2 5"/></svg></span>
+      <span class="tile-text"><div class="tile-title">Nutrition</div><div class="tile-sub">Scan food barcodes</div></span>
     </a>
   </nav>
 </main>
@@ -123,6 +139,25 @@
 <div class="card"><ul id="list"></ul></div>
 </main>
 
+<main id="nutrition-view" hidden>
+<a class="back" href="#">&#8249; Home</a>
+<h1>Nutrition</h1>
+<button id="scan" type="button">Scan barcode</button>
+<div id="scanner" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <p class="hint">Point the camera at a barcode.</p>
+  <button id="stop" type="button">Cancel</button>
+</div>
+<div class="card" id="result"><div class="empty">Scan a barcode to see its nutrition facts.</div></div>
+<details class="keybox card">
+  <summary>USDA API key (optional)</summary>
+  <input id="fdckey" type="text" placeholder="Paste USDA API key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+  <button id="savekey" type="button">Save key</button>
+  <p class="hint">Saved only on this device. Get a free key at <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener">fdc.nal.usda.gov/api-key-signup</a>.</p>
+</details>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
   const KEY = 'workouts';
   const $ = id => document.getElementById(id);
@@ -181,10 +216,123 @@
 
   render();
 
+  let reader = null, handled = false;
+  const num = k => (k != null && k !== '' && !isNaN(k)) ? Math.round(Number(k) * 10) / 10 : null;
+
+  function stopScan() {
+    if (reader) { try { reader.reset(); } catch (e) {} reader = null; }
+    $('scanner').hidden = true;
+    $('scan').hidden = false;
+  }
+
+  function note(msg) { $('result').innerHTML = '<div class="empty">' + esc(msg) + '</div>'; }
+
+  async function startScan() {
+    if (!window.ZXing) { note('The scanner couldn’t load. Check your connection and try again.'); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { note('This browser can’t open the camera.'); return; }
+    handled = false;
+    $('scan').hidden = true;
+    $('scanner').hidden = false;
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+      ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8,
+      ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]);
+    reader = new ZXing.BrowserMultiFormatReader(hints);
+    try {
+      await reader.decodeFromConstraints(
+        { video: { facingMode: { ideal: 'environment' } }, audio: false }, 'video',
+        result => {
+          if (!result || handled) return;
+          handled = true;
+          const code = result.getText();
+          stopScan();
+          lookup(code);
+        });
+    } catch (e) {
+      stopScan();
+      note('Couldn’t open the camera. Allow camera access and try again.');
+    }
+  }
+
+  async function lookup(code) {
+    note('Looking up ' + code + '…');
+    const key = getKey();
+    if (key) {
+      try {
+        const f = await lookupUSDA(code, key);
+        if (f) { showUSDA(code, f); return; }
+      } catch (e) {}
+    }
+    try {
+      const res = await fetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(code) +
+        '.json?fields=product_name,brands,serving_size,nutriments');
+      const d = await res.json();
+      if (d.status !== 1 || !d.product) { note('No product found for ' + code + ' in Open Food Facts.'); return; }
+      showProduct(code, d.product);
+    } catch (e) {
+      note('Couldn’t reach the nutrition database for ' + code + '.');
+    }
+  }
+
+  function showProduct(code, p) {
+    const n = p.nutriments || {};
+    const rows = [['Calories', 'energy-kcal_100g', ' kcal'], ['Protein', 'proteins_100g', ' g'],
+      ['Carbs', 'carbohydrates_100g', ' g'], ['Sugars', 'sugars_100g', ' g'], ['Fat', 'fat_100g', ' g'],
+      ['Saturated fat', 'saturated-fat_100g', ' g'], ['Fiber', 'fiber_100g', ' g'], ['Salt', 'salt_100g', ' g']];
+    const perServing = num(n['energy-kcal_serving']);
+    const meta = [p.brands, 'per 100 g'].filter(Boolean).join(' · ');
+    $('result').innerHTML = '<ul class="facts"><li><div><div class="name">' + esc(p.product_name || 'Unknown product') +
+      '</div><div class="meta">' + esc(meta) + '</div></div></li>' +
+      rows.map(r => { const v = num(n[r[1]]); return '<li><div>' + r[0] + '</div><div class="val">' + (v == null ? '–' : v + r[2]) + '</div></li>'; }).join('') +
+      (perServing != null ? '<li><div>Calories per serving' + (p.serving_size ? ' (' + esc(p.serving_size) + ')' : '') + '</div><div class="val">' + perServing + ' kcal</div></li>' : '') +
+      '<li class="empty" style="display:block">Barcode ' + esc(code) + '. Data is crowdsourced, so check the label.</li></ul>';
+  }
+
+  const FDC_KEY = 'fdc_key';
+  function getKey() { try { return localStorage.getItem(FDC_KEY) || ''; } catch (e) { return ''; } }
+
+  async function lookupUSDA(code, key) {
+    const bare = code.replace(/^0+/, '');
+    const res = await fetch('https://api.nal.usda.gov/fdc/v1/foods/search?api_key=' + encodeURIComponent(key) +
+      '&dataType=Branded&pageSize=10&query=' + encodeURIComponent(code));
+    if (!res.ok) throw new Error('usda ' + res.status);
+    const d = await res.json();
+    return (d.foods || []).find(f => String(f.gtinUpc || '').replace(/^0+/, '') === bare) || null;
+  }
+
+  function showUSDA(code, f) {
+    const by = {};
+    (f.foodNutrients || []).forEach(x => { by[String(x.nutrientNumber)] = x.value; });
+    const rows = [['Calories', '208', ' kcal'], ['Protein', '203', ' g'], ['Carbs', '205', ' g'],
+      ['Sugars', '269', ' g'], ['Fat', '204', ' g'], ['Saturated fat', '606', ' g'],
+      ['Fiber', '291', ' g'], ['Sodium', '307', ' mg']];
+    const meta = [f.brandName || f.brandOwner, 'per 100 g'].filter(Boolean).join(' · ');
+    const serving = f.servingSize ? 'Serving: ' + (f.householdServingFullText ? f.householdServingFullText + ' (' : '') +
+      f.servingSize + (f.servingSizeUnit || '').toLowerCase() + (f.householdServingFullText ? ')' : '') : '';
+    $('result').innerHTML = '<ul class="facts"><li><div><div class="name">' + esc(f.description || 'Unknown product') +
+      '</div><div class="meta">' + esc(meta) + '</div></div></li>' +
+      rows.map(r => { const v = num(by[r[1]]); return '<li><div>' + r[0] + '</div><div class="val">' + (v == null ? '–' : v + r[2]) + '</div></li>'; }).join('') +
+      '<li class="empty" style="display:block">' + (serving ? esc(serving) + '. ' : '') + 'Barcode ' + esc(code) + '. Source: USDA FoodData Central.</li></ul>';
+  }
+
+  $('fdckey').placeholder = getKey() ? 'Key saved. Paste to replace.' : 'Paste USDA API key';
+  $('savekey').addEventListener('click', () => {
+    const k = $('fdckey').value.trim();
+    if (!k) return;
+    try { localStorage.setItem(FDC_KEY, k); } catch (e) {}
+    $('fdckey').value = '';
+    $('fdckey').placeholder = 'Key saved. Paste to replace.';
+  });
+
+  $('scan').addEventListener('click', startScan);
+  $('stop').addEventListener('click', stopScan);
+
   function route() {
-    const w = location.hash === '#workouts';
-    $('home').hidden = w;
-    $('workouts-view').hidden = !w;
+    const v = location.hash.slice(1);
+    if (v !== 'nutrition') stopScan();
+    $('home').hidden = v === 'workouts' || v === 'nutrition';
+    $('workouts-view').hidden = v !== 'workouts';
+    $('nutrition-view').hidden = v !== 'nutrition';
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
