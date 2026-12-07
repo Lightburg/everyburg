@@ -65,10 +65,34 @@
   }
   .empty { color: var(--muted); text-align: center; padding: 28px 16px; }
   .card:empty { display: none; }
+  [hidden] { display: none !important; }
+  .tiles { display: flex; flex-direction: column; gap: 12px; }
+  .tile {
+    display: flex; align-items: center; justify-content: space-between;
+    min-height: 96px; padding: 16px 20px; border-radius: 16px;
+    background: var(--card); color: var(--text); text-decoration: none;
+    font-size: 22px; font-weight: 600;
+  }
+  .tile:active { opacity: .55; }
+  .tile::after { content: '\203A'; color: var(--muted); font-size: 32px; font-weight: 400; }
+  .back {
+    display: inline-flex; align-items: center; min-height: 44px;
+    color: var(--tint); text-decoration: none; font-size: 17px;
+  }
+  .back:active { opacity: .55; }
 </style>
 </head>
 <body>
-<h1>everyburg</h1>
+<main id="home">
+  <h1>everyburg</h1>
+  <nav class="tiles">
+    <a class="tile" href="#workouts">Workouts</a>
+  </nav>
+</main>
+
+<main id="workouts-view" hidden>
+<a class="back" href="#">&#8249; Home</a>
+<h1>Workouts</h1>
 
 <form id="form" autocomplete="off">
   <input id="name" placeholder="Workout" list="names" enterkeyhint="next"
@@ -82,6 +106,7 @@
 </form>
 
 <div class="card"><ul id="list"></ul></div>
+</main>
 
 <script>
   const KEY = 'workouts';
@@ -139,6 +164,15 @@
   });
 
   render();
+
+  function route() {
+    const w = location.hash === '#workouts';
+    $('home').hidden = w;
+    $('workouts-view').hidden = !w;
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
+  route();
 </script>
 </body>
 </html>
