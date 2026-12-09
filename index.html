@@ -77,6 +77,12 @@
     color: var(--on-tint); font-weight: 700; font-size: 17px; margin-top: 4px;
   }
   #add:active, .del:active { opacity: .55; }
+  #tadd { width: 100%; min-height: 50px; border-radius: 12px; background: var(--tint); color: var(--on-tint); font-weight: 700; font-size: 17px; margin-top: 4px; }
+  #tadd:active, .tog:active { opacity: .55; }
+  .tlead { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+  .tog { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--muted); background: transparent; color: var(--on-tint); font-size: 16px; line-height: 1; display: grid; place-items: center; padding: 0; }
+  .tog[aria-pressed="true"] { background: var(--tint); border-color: var(--tint); }
+  .name.done { text-decoration: line-through; color: var(--muted); }
   ul { list-style: none; margin: 0; padding: 0; }
   li {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -118,6 +124,10 @@
       <span class="tile-icon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"/><path d="M10 2c1 .5 2 2 2 5"/></svg></span>
       <span class="tile-text"><div class="tile-title">Nutrition</div><div class="tile-sub">Scan food barcodes</div></span>
     </a>
+    <a class="tile" href="#tasks">
+      <span class="tile-icon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg></span>
+      <span class="tile-text"><div class="tile-title">Tasks</div><div class="tile-sub" id="tcount"></div></span>
+    </a>
   </nav>
 </main>
 
@@ -155,6 +165,18 @@
   <button id="savekey" type="button">Save key</button>
   <p class="hint">Saved only on this device. Get a free key at <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener">fdc.nal.usda.gov/api-key-signup</a>.</p>
 </details>
+</main>
+
+<main id="tasks-view" hidden>
+<a class="back" href="#">&#8249; Home</a>
+<h1>Tasks</h1>
+
+<form id="tform" autocomplete="off">
+  <input id="ttext" placeholder="New task" enterkeyhint="done" autocapitalize="sentences" required>
+  <button id="tadd" type="submit">Add task</button>
+</form>
+
+<div class="card"><ul id="tlist"></ul></div>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
@@ -327,10 +349,46 @@
   $('scan').addEventListener('click', startScan);
   $('stop').addEventListener('click', stopScan);
 
+  const TKEY = 'tasks';
+  let tasks = [];
+  try {
+    const s = JSON.parse(localStorage.getItem(TKEY) || '[]');
+    if (Array.isArray(s)) tasks = s;
+  } catch (e) {}
+  function saveTasks() { try { localStorage.setItem(TKEY, JSON.stringify(tasks)); } catch (e) {} }
+  function renderTasks() {
+    const open = tasks.filter(t => !t.done).length;
+    $('tcount').textContent = tasks.length ? open + ' open' : 'Nothing to do';
+    $('tlist').innerHTML = tasks.length
+      ? tasks.map((t, i) =>
+          `<li><div class="tlead"><button class="tog" data-i="${i}" aria-pressed="${t.done ? 'true' : 'false'}" aria-label="Toggle done">${t.done ? '\u2713' : ''}</button>` +
+          `<div class="name${t.done ? ' done' : ''}">${esc(t.text)}</div></div>` +
+          `<button class="del" data-i="${i}" aria-label="Delete">\u00d7</button></li>`).join('')
+      : '<li class="empty" style="display:block">No tasks yet. Add your first one above.</li>';
+  }
+  $('tlist').addEventListener('click', e => {
+    const tog = e.target.closest('.tog'), del = e.target.closest('.del');
+    if (tog) tasks[+tog.dataset.i].done = !tasks[+tog.dataset.i].done;
+    else if (del) tasks.splice(+del.dataset.i, 1);
+    else return;
+    saveTasks(); renderTasks();
+  });
+  $('tform').addEventListener('submit', e => {
+    e.preventDefault();
+    const text = $('ttext').value.trim();
+    if (!text) return;
+    tasks.unshift({ text, done: false, t: Date.now() });
+    saveTasks(); renderTasks();
+    $('ttext').value = '';
+    document.activeElement && document.activeElement.blur();
+  });
+  renderTasks();
+
   function route() {
     const v = location.hash.slice(1);
     if (v !== 'nutrition') stopScan();
-    $('home').hidden = v === 'workouts' || v === 'nutrition';
+    $('home').hidden = v === 'workouts' || v === 'nutrition' || v === 'tasks';
+    $('tasks-view').hidden = v !== 'tasks';
     $('workouts-view').hidden = v !== 'workouts';
     $('nutrition-view').hidden = v !== 'nutrition';
     window.scrollTo(0, 0);
