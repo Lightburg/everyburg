@@ -109,6 +109,18 @@
   .keybox summary { display: flex; align-items: center; min-height: 48px; color: var(--tint); font-weight: 600; cursor: pointer; }
   .hint a { color: var(--tint); }
   #savekey { width: 100%; min-height: 48px; border-radius: 12px; background: var(--field); color: var(--tint); font-weight: 700; font-size: 17px; }
+  select, textarea { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; font: inherit; color: var(--text); background: var(--field); border: 0; border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; }
+  textarea { resize: vertical; }
+  .row > * { flex: 1; min-width: 0; }
+  label.hint { display: block; margin: 0 0 4px; }
+  .chips { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; }
+  .chip { flex: none; min-height: 36px; padding: 0 14px; border-radius: 18px; background: var(--card); color: var(--tint); font-weight: 600; font-size: 15px; }
+  form .chip { background: var(--field); }
+  .chip[aria-pressed="true"] { background: var(--tint); color: var(--on-tint); }
+  .late { color: var(--danger); }
+  .tbody { min-width: 0; flex: 1; text-align: left; background: none; color: inherit; padding: 0; }
+  .ical { flex: none; width: 44px; height: 44px; background: transparent; color: var(--tint); font-size: 20px; }
+  .keybox .chip { background: var(--field); margin: 0 8px 8px 0; }
   @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
 </style>
 </head>
@@ -173,10 +185,44 @@
 
 <form id="tform" autocomplete="off">
   <input id="ttext" placeholder="New task" enterkeyhint="done" autocapitalize="sentences" required>
+  <textarea id="tnote" rows="2" placeholder="Notes (optional)"></textarea>
+  <label class="hint" for="tdue">Remind me at</label>
+  <input id="tdue" type="datetime-local">
+  <div class="chips">
+    <button type="button" class="chip" data-in="10">10 min</button>
+    <button type="button" class="chip" data-in="60">1 hour</button>
+    <button type="button" class="chip" data-in="tomorrow">Tomorrow 9:00</button>
+    <button type="button" class="chip" data-in="">No time</button>
+  </div>
+  <div class="row">
+    <select id="trep" aria-label="Repeat"><option value="">No repeat</option><option value="d">Daily</option><option value="w">Weekly</option><option value="m">Monthly</option></select>
+    <select id="tpri" aria-label="Priority"><option value="0">Normal</option><option value="1">High priority</option></select>
+  </div>
   <button id="tadd" type="submit">Add task</button>
 </form>
 
+<input id="tsearch" type="search" placeholder="Search tasks">
+<div class="chips" id="tfilter">
+  <button type="button" class="chip" data-f="all">All</button>
+  <button type="button" class="chip" data-f="today">Today</button>
+  <button type="button" class="chip" data-f="soon">Scheduled</button>
+  <button type="button" class="chip" data-f="done">Done</button>
+</div>
+<div class="chips"><button type="button" class="chip" id="tundo" hidden>Undo delete</button><button type="button" class="chip" id="tclear" hidden>Clear done</button></div>
+
 <div class="card"><ul id="tlist"></ul></div>
+
+<details class="keybox card">
+  <summary>Notifications and backup</summary>
+  <p class="hint">1. Install the free <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">ntfy app</a> and allow notifications.<br>2. Tap Turn on, then Copy topic.<br>3. In ntfy, tap + and paste the topic.</p>
+  <button type="button" class="chip" id="non">Turn on</button>
+  <button type="button" class="chip" id="ncopy">Copy topic</button>
+  <button type="button" class="chip" id="ntest">Send test</button>
+  <p class="hint" id="nstat" role="status"></p>
+  <p class="hint">Task titles are sent to ntfy.sh. Anyone who has your topic can read them, so keep it private. Reminders more than 3 days away are queued when you open this app within 3 days of them. The calendar button on a task works for any date without ntfy.</p>
+  <button type="button" class="chip" id="bexp">Export backup</button>
+  <label class="chip" style="display:inline-flex;align-items:center">Import backup<input id="bimp" type="file" accept=".json" hidden></label>
+</details>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
@@ -349,40 +395,175 @@
   $('scan').addEventListener('click', startScan);
   $('stop').addEventListener('click', stopScan);
 
-  const TKEY = 'tasks';
-  let tasks = [];
+  const TKEY = 'tasks', NKEY = 'ntfy_topic', DAY = 864e5;
+  let tasks = [], filter = 'all', editing = null, removed = [];
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const clean = a => a.filter(t => t && typeof t.text === 'string').map(t => ({ ...t, id: /^[a-z0-9]+$/.test(t.id) ? t.id : uid() }));
   try {
     const s = JSON.parse(localStorage.getItem(TKEY) || '[]');
-    if (Array.isArray(s)) tasks = s;
+    if (Array.isArray(s)) tasks = clean(s);
   } catch (e) {}
   function saveTasks() { try { localStorage.setItem(TKEY, JSON.stringify(tasks)); } catch (e) {} }
-  function renderTasks() {
-    const open = tasks.filter(t => !t.done).length;
-    $('tcount').textContent = tasks.length ? open + ' open' : 'Nothing to do';
-    $('tlist').innerHTML = tasks.length
-      ? tasks.map((t, i) =>
-          `<li><div class="tlead"><button class="tog" data-i="${i}" aria-pressed="${t.done ? 'true' : 'false'}" aria-label="Toggle done">${t.done ? '\u2713' : ''}</button>` +
-          `<div class="name${t.done ? ' done' : ''}">${esc(t.text)}</div></div>` +
-          `<button class="del" data-i="${i}" aria-label="Delete">\u00d7</button></li>`).join('')
-      : '<li class="empty" style="display:block">No tasks yet. Add your first one above.</li>';
+  const topic = () => { try { return localStorage.getItem(NKEY) || ''; } catch (e) { return ''; } };
+  const say = m => { $('nstat').textContent = m; };
+  const local = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+
+  async function push(path, opts) {
+    const r = await fetch('https://ntfy.sh/' + path, opts);
+    if (!r.ok) throw new Error(r.status);
   }
+  async function cancel(t) {
+    if (!t.sent || t.sent < Date.now() || !topic()) return;
+    t.sent = 0;
+    try { await push(topic() + '/' + t.id, { method: 'DELETE' }); }
+    catch (e) { say('Couldn’t cancel a queued reminder. It may still arrive.'); }
+  }
+  let syncing = false;
+  async function sync() {
+    if (syncing || !topic()) return;
+    syncing = true;
+    for (const t of tasks) {
+      const wait = t.due - Date.now();
+      if (t.done || !t.due || t.sent === t.due || wait < 15e3 || wait > 3 * DAY - 6e4) continue;
+      const due = t.due;
+      const q = new URLSearchParams({ title: 'everyburg', delay: String(Math.floor(due / 1000)), priority: t.pri ? '5' : '3' });
+      try { await push(topic() + '/' + t.id + '?' + q, { method: 'POST', body: t.text }); t.sent = due; saveTasks(); }
+      catch (e) { say('Couldn’t queue a reminder. It will retry when you reopen the app.'); }
+    }
+    syncing = false;
+  }
+
+  function next(t) {
+    const d = new Date(t.due);
+    do {
+      if (t.rep === 'm') {
+        d.setDate(1); d.setMonth(d.getMonth() + 1);
+        d.setDate(Math.min(t.day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+      } else d.setDate(d.getDate() + (t.rep === 'w' ? 7 : 1));
+    } while (d <= Date.now());
+    return d.getTime();
+  }
+
+  function download(name, type, text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+  }
+  function calendar(t) {
+    const f = ms => local(ms).replace(/[-:]/g, '') + '00';
+    const txt = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
+    const rule = { d: 'DAILY', w: 'WEEKLY', m: 'MONTHLY' }[t.rep];
+    download('task.ics', 'text/calendar', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//everyburg//EN', 'BEGIN:VEVENT',
+      'UID:' + t.id + '@everyburg', 'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d+/g, ''),
+      'DTSTART:' + f(t.due), 'DURATION:PT15M', 'SUMMARY:' + txt(t.text), 'DESCRIPTION:' + txt(t.note || ''),
+      ...(rule ? ['RRULE:FREQ=' + rule] : []),
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + txt(t.text), 'TRIGGER:PT0S', 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n'));
+  }
+
+  function renderTasks() {
+    const now = Date.now(), end = new Date().setHours(23, 59, 59, 999);
+    const open = tasks.filter(t => !t.done), late = open.filter(t => t.due && t.due < now).length;
+    $('tcount').textContent = tasks.length ? open.length + ' open' + (late ? ' · ' + late + ' overdue' : '') : 'Nothing to do';
+    const q = $('tsearch').value.trim().toLowerCase();
+    const shown = tasks.filter(t =>
+      (filter === 'done' ? t.done : filter === 'today' ? !t.done && t.due && t.due <= end : filter === 'soon' ? !t.done && t.due : true) &&
+      (t.text + ' ' + (t.note || '')).toLowerCase().includes(q))
+      .sort((a, b) => (a.done - b.done) || ((b.pri || 0) - (a.pri || 0)) || ((a.due || Infinity) - (b.due || Infinity)));
+    $('tlist').innerHTML = shown.length ? shown.map(t => {
+      const when = t.due ? new Date(t.due).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      const rep = { d: 'Daily', w: 'Weekly', m: 'Monthly' }[t.rep] || '';
+      const meta = [when, rep, t.note].filter(Boolean).join(' · ');
+      return `<li data-id="${t.id}"><div class="tlead"><button class="tog" aria-pressed="${!!t.done}" aria-label="Toggle done">${t.done ? '✓' : ''}</button>` +
+        `<button class="tbody" aria-label="Edit"><div class="name${t.done ? ' done' : ''}">${t.pri ? '<span class="late">!</span> ' : ''}${esc(t.text)}</div>` +
+        (meta ? `<div class="meta${!t.done && t.due && t.due < now ? ' late' : ''}">${esc(meta)}</div>` : '') + `</button></div>` +
+        (t.due && !t.done ? '<button class="ical" aria-label="Add to Calendar">📅</button>' : '') +
+        '<button class="del" aria-label="Delete">×</button></li>';
+    }).join('') : '<li class="empty" style="display:block">No tasks here.</li>';
+    document.querySelectorAll('#tfilter .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.f === filter));
+    $('tundo').hidden = !removed.length;
+    $('tclear').hidden = !tasks.some(t => t.done);
+  }
+  function changed() { saveTasks(); renderTasks(); sync(); }
+  function reset() { editing = null; $('tform').reset(); $('tadd').textContent = 'Add task'; }
+
   $('tlist').addEventListener('click', e => {
-    const tog = e.target.closest('.tog'), del = e.target.closest('.del');
-    if (tog) tasks[+tog.dataset.i].done = !tasks[+tog.dataset.i].done;
-    else if (del) tasks.splice(+del.dataset.i, 1);
-    else return;
-    saveTasks(); renderTasks();
+    const li = e.target.closest('li[data-id]'), b = e.target.closest('button');
+    const t = li && tasks.find(x => x.id === li.dataset.id);
+    if (!t || !b) return;
+    if (b.classList.contains('tog')) {
+      cancel(t);
+      if (!t.done && t.rep && t.due) t.due = next(t); else t.done = !t.done;
+      changed();
+    } else if (b.classList.contains('del')) {
+      cancel(t); removed = [t]; tasks = tasks.filter(x => x !== t);
+      if (editing === t.id) reset();
+      changed();
+    } else if (b.classList.contains('ical')) calendar(t);
+    else {
+      editing = t.id;
+      $('ttext').value = t.text; $('tnote').value = t.note || '';
+      $('tdue').value = t.due ? local(t.due) : '';
+      $('trep').value = t.rep || ''; $('tpri').value = t.pri || 0;
+      $('tadd').textContent = 'Save task';
+      $('tform').scrollIntoView();
+    }
   });
-  $('tform').addEventListener('submit', e => {
+  $('tform').addEventListener('click', e => {
+    const v = e.target.dataset.in;
+    if (v === undefined) return;
+    $('tdue').value = v === '' ? '' : local(v === 'tomorrow'
+      ? new Date(new Date(Date.now() + DAY).setHours(9, 0, 0, 0)).getTime()
+      : Date.now() + (+v + 1) * 6e4);
+  });
+  $('tform').addEventListener('submit', async e => {
     e.preventDefault();
     const text = $('ttext').value.trim();
     if (!text) return;
-    tasks.unshift({ text, done: false, t: Date.now() });
-    saveTasks(); renderTasks();
-    $('ttext').value = '';
+    let t = tasks.find(x => x.id === editing);
+    if (!t) { t = { id: uid(), done: false, t: Date.now() }; tasks.unshift(t); }
+    const rep = $('trep').value;
+    const due = $('tdue').value ? new Date($('tdue').value).getTime() : (rep ? Date.now() + DAY : 0);
+    const data = { text, note: $('tnote').value.trim(), due, rep, pri: +$('tpri').value, day: due ? new Date(due).getDate() : 0 };
+    reset();
     document.activeElement && document.activeElement.blur();
+    await cancel(t);
+    Object.assign(t, data, { sent: 0 });
+    changed();
   });
-  renderTasks();
+  $('tfilter').addEventListener('click', e => { if (e.target.dataset.f) { filter = e.target.dataset.f; renderTasks(); } });
+  $('tsearch').addEventListener('input', renderTasks);
+  $('tundo').addEventListener('click', () => { removed.forEach(t => { t.sent = 0; tasks.unshift(t); }); removed = []; changed(); });
+  $('tclear').addEventListener('click', () => { removed = tasks.filter(t => t.done); tasks = tasks.filter(t => !t.done); changed(); });
+  $('non').addEventListener('click', () => {
+    try { if (!topic()) localStorage.setItem(NKEY, 'eb' + uid() + uid()); } catch (e) {}
+    say(topic() ? 'On. Topic: ' + topic() : 'This browser blocked saving.');
+    sync();
+  });
+  $('ncopy').addEventListener('click', () => {
+    if (!topic()) return say('Tap Turn on first.');
+    navigator.clipboard.writeText(topic()).then(() => say('Copied.'), () => say('Topic: ' + topic()));
+  });
+  $('ntest').addEventListener('click', () => {
+    if (!topic()) return say('Tap Turn on first.');
+    push(topic(), { method: 'POST', body: 'Test from everyburg' }).then(() => say('Sent. Check your phone.'), () => say('Couldn’t reach ntfy.sh.'));
+  });
+  $('bexp').addEventListener('click', () => download('everyburg-tasks.json', 'application/json', JSON.stringify(tasks)));
+  $('bimp').addEventListener('change', async e => {
+    try {
+      const a = JSON.parse(await e.target.files[0].text());
+      if (!Array.isArray(a)) throw 0;
+      const have = new Set(tasks.map(t => t.id));
+      tasks = tasks.concat(clean(a).filter(t => !have.has(t.id)).map(t => ({ ...t, sent: 0 })));
+      changed(); say('Imported.');
+    } catch (err) { say('That file isn’t a task backup.'); }
+    e.target.value = '';
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderTasks(); sync(); } });
+  setInterval(() => { renderTasks(); sync(); }, 6e4);
+  saveTasks(); renderTasks(); sync();
 
   function route() {
     const v = location.hash.slice(1);
